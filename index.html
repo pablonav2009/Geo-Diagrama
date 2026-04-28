@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Plataforma de Cartografía Geológica Profesional v2.10</title>
+    <title>Plataforma de Cartografía Geológica Profesional v2.14</title>
     
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -34,10 +34,10 @@
             flex-shrink: 0; 
             position: relative; border: 2px solid #000;
             margin-bottom: 30px; margin-top: 15px; margin-left: 15px; margin-right: 15px;
-            background: #fff;
+            background: #e5e5e5; /* Color base por defecto */
         }
         
-        #map { width: 100%; height: 100%; z-index: 1; background: #e5e5e5; }
+        #map { width: 100%; height: 100%; z-index: 1; background: transparent; }
         
         /* FOOTER DINÁMICO */
         #footer-section {
@@ -56,32 +56,22 @@
         .grid-tick-y { position: absolute; height: 1px; width: 8px; background: black; transform: translateY(-50%); z-index: 500;}
 
         /* Elementos Arrastrables */
-        .draggable-panel { position: absolute; z-index: 1000; cursor: move; box-shadow: 0 10px 25px rgba(0,0,0,0.1); transition: box-shadow 0.2s; }
-        .draggable-panel:active { box-shadow: 0 15px 35px rgba(0,0,0,0.2); }
+        .draggable-panel { position: absolute; z-index: 1000; box-shadow: 0 10px 25px rgba(0,0,0,0.1); transition: box-shadow 0.2s; }
+        .drag-handle { cursor: move; }
 
         /* --- CLASE PARA FONDO DE TEXTO Y TRANSPARENCIA --- */
         .leaflet-div-icon { background: transparent !important; border: none !important; }
-        
-        .leaflet-pm-textarea {
-            background-color: transparent !important;
-            border: 1px dashed transparent !important;
-            box-shadow: none !important;
-            font-weight: 600 !important;
-            white-space: nowrap !important;
-            line-height: 1.2 !important;
-        }
-        
+        .leaflet-pm-textarea { background-color: transparent !important; border: 1px dashed transparent !important; box-shadow: none !important; font-weight: 600 !important; white-space: nowrap !important; line-height: 1.2 !important; }
         .leaflet-pm-textarea textarea { background-color: transparent !important; resize: none !important; }
         .leaflet-pm-textarea:focus, .leaflet-pm-textarea textarea:focus { border: 1px dashed #3b82f6 !important; }
-        
-        .leaflet-pm-textarea.has-bg {
-            background-color: rgba(255, 255, 255, 0.95) !important; border: 1px solid #000 !important;
-            border-radius: 4px !important; padding: 4px 6px !important; box-shadow: 0 2px 4px rgba(0,0,0,0.2) !important;
-        }
+        .leaflet-pm-textarea.has-bg { background-color: rgba(255, 255, 255, 0.95) !important; border: 1px solid #000 !important; border-radius: 4px !important; padding: 4px 6px !important; box-shadow: 0 2px 4px rgba(0,0,0,0.2) !important; }
 
         /* --- ICONO TRAZO LIBRE --- */
         .control-icon-freehand { display: flex !important; align-items: center; justify-content: center; }
         .control-icon-freehand::before { content: "✏️"; font-size: 14px; }
+
+        /* --- CAPAS PERSONALIZADAS --- */
+        .dark-hillshade { filter: grayscale(1) brightness(0.65) contrast(1.5); }
 
         /* --- ESCALA LEAFLET --- */
         .leaflet-bottom.leaflet-left { width: 100%; display: flex; justify-content: center; bottom: 15px; }
@@ -91,12 +81,17 @@
         /* Controles No Exportables */
         .no-export { display: flex; }
         body.exporting .no-export { display: none !important; }
-        body.exporting .leaflet-control-zoom, body.exporting .leaflet-control-layers, body.exporting .leaflet-pm-toolbar { display: none !important; }
+        body.exporting .leaflet-control-zoom, body.exporting .leaflet-pm-toolbar { display: none !important; }
         body.exporting .delete-btn, body.exporting .norte-toggle-btn { display: none !important; }
         
         .leaflet-container { cursor: crosshair; }
         .fixed-toolbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3000; width: max-content; max-width: 98vw;}
         .fixed-coords { position: fixed; bottom: 24px; left: 24px; z-index: 3000; }
+
+        /* ESTILOS DEL GESTOR DE CAPAS PRO */
+        .layer-manager-item { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid #e5e7eb; }
+        .layer-manager-item label { display: flex; align-items: center; gap: 6px; font-size: 11px; cursor: pointer; font-weight: 600; color: #374151; flex: 1; }
+        .layer-manager-item input[type="range"] { width: 60px; cursor: pointer; }
     </style>
 </head>
 <body>
@@ -152,14 +147,15 @@
         
         <div class="h-6 w-px bg-gray-400 mx-0.5"></div>
         
-        <!-- Control de Sombras y Fondo -->
+        <!-- Control de Oscuridad/Claridad (Brightness) -->
         <div class="flex items-center gap-1 bg-gray-100 px-2 py-0.5 rounded border border-gray-300">
-            <label class="font-semibold text-gray-700 text-xs">Sombra:</label>
-            <input type="range" id="shadeOpacity" min="0" max="100" value="70" class="w-14 cursor-pointer" onchange="updateShadeOpacity()" title="Intensidad del Relieve">
+            <label class="font-semibold text-gray-700 text-xs">Tono Sombra:</label>
+            <input type="range" id="shadeDarkness" min="0" max="100" value="50" class="w-14 cursor-pointer" onchange="updateShadeDarkness()" title="Gris Oscuro a Gris Claro">
         </div>
+
         <div class="flex items-center gap-1">
-            <label class="font-semibold text-gray-700 text-xs">Mapa:</label>
-            <input type="color" id="mapBgColor" value="#ffffff" class="w-5 h-5 rounded cursor-pointer border-0 p-0" onchange="updateBgColor()">
+            <label class="font-semibold text-gray-700 text-xs">Color Base Mapa:</label>
+            <input type="color" id="mapBgColor" value="#e5e5e5" class="w-5 h-5 rounded cursor-pointer border-0 p-0" onchange="updateBgColor()">
         </div>
     </div>
 
@@ -167,9 +163,21 @@
     <div id="workspace">
         <div id="export-target">
             
+            <!-- GESTOR DE CAPAS PRO -->
+            <div id="layer-manager" class="no-export draggable-panel bg-white/95 backdrop-blur shadow-lg border border-gray-400 rounded w-[300px]" style="top: 20px; left: 20px; z-index: 2000;">
+                <div class="drag-handle bg-gray-800 text-white text-xs font-bold p-2 rounded-t flex justify-between items-center">
+                    <span>🗂️ Gestor de Capas Pro</span>
+                    <span class="text-[10px] font-normal opacity-70">(Arrastrable)</span>
+                </div>
+                <div id="layer-manager-content" class="p-3 max-h-[400px] overflow-y-auto">
+                    <!-- Se llena por JavaScript -->
+                </div>
+            </div>
+
             <!-- Norte -->
             <div id="norte" class="draggable-panel top-12 right-12 bg-white/80 backdrop-blur rounded-full p-2 shadow-lg border border-gray-300 w-14 h-14 flex items-center justify-center group" title="Arrastra el Norte">
-                <svg id="north-svg" width="25" height="35" viewBox="0 0 100 150">
+                <div class="drag-handle absolute inset-0 w-full h-full z-10"></div>
+                <svg id="north-svg" width="25" height="35" viewBox="0 0 100 150" class="relative z-0">
                     <g id="north-svg-content">
                         <polygon points="50,0 100,100 50,85 0,100" fill="#111"/>
                         <text x="50" y="145" font-family="Arial" font-size="36" text-anchor="middle" font-weight="bold" fill="#111">N</text>
@@ -259,32 +267,22 @@
 
     <script>
         // --- 1. CONFIGURACIÓN DEL MAPA ---
-        // Se elimina preferCanvas: true para que Geoman pueda editar/borrar/mover formas de usuario en formato SVG interactivo
         const map = L.map('map', { zoomControl: false, zoomSnap: 0.1, zoomDelta: 0.5, wheelPxPerZoomLevel: 120 }).setView([-38.9516, -68.0591], 5);
-        const tileOptions = { maxZoom: 19, crossOrigin: 'anonymous', transparent: true };
+        const tileOptions = { maxZoom: 19, crossOrigin: 'anonymous', transparent: true, pane: 'tilePane' };
+        const overlayOptions = { maxZoom: 19, crossOrigin: 'anonymous', transparent: true, pane: 'overlayPane' };
         
-        // globalCanvas evita que las fronteras de fondo se recorten al hacer paneo o exportar a PDF
-        const globalCanvas = L.canvas({ padding: 1.5 });
+        const globalCanvas = L.canvas({ padding: 1.5, pane: 'overlayPane' });
 
-        // --- MAPAS BASE ---
+        // --- MAPAS BASE (Los de la v2.10 y v2.12 exactos) ---
+        const osmTopoLayer = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { ...tileOptions, attribution: '© OpenTopoMap' });
         const googleSat = L.tileLayer('http://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { ...tileOptions, attribution: '© Google' });
         const googleHybrid = L.tileLayer('http://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { ...tileOptions, attribution: '© Google' });
         const googleTerrain = L.tileLayer('http://mt0.google.com/vt/lyrs=p&x={x}&y={y}&z={z}', { ...tileOptions, attribution: '© Google' });
-        const hillshadeLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { ...tileOptions, opacity: 0.7, attribution: 'Tiles © Esri' });
         
-        // NUEVO: Restaurado OpenTopoMap (Topografía estable y colorida de versiones anteriores)
-        const osmTopoLayer = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { ...tileOptions, attribution: '© OpenTopoMap' });
+        // Relieve con clase CSS para el control de "Tono Sombra" (Brightness)
+        const hillshadeLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { ...tileOptions, className: 'dark-hillshade', attribution: 'Tiles © Esri' });
 
-        const solidColorLayer = L.layerGroup(); 
-
-        // --- ESTADO DE GUARDADO MANUAL ---
-        let hasUnsavedChanges = false;
-        function markUnsaved() {
-            hasUnsavedChanges = true;
-            document.getElementById('saveStatus').innerHTML = '<span class="text-amber-600">⚠️ Sin guardar</span>';
-        }
-
-        // --- FILTRO SUDAMÉRICA (Bounding Box helper) ---
+        // --- FILTRO SUDAMÉRICA ---
         const saBounds = L.latLngBounds([-60, -85], [15, -30]);
         const isInSA = (feature) => {
             if (!feature.geometry || !feature.geometry.coordinates) return false;
@@ -300,65 +298,39 @@
         const vectorRios = L.layerGroup();
         const vectorCuerposAgua = L.layerGroup();
         const vectorCiudades = L.layerGroup();
+        const graticuleLinesLayer = L.layerGroup(); 
 
-        // Límites de Argentina Solo
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson')
-            .then(res => res.json()).then(data => {
-                L.geoJSON(data, {
-                    renderer: globalCanvas,
-                    filter: (f) => f.properties.ADM0_A3 === 'ARG' || f.properties.SOV_A3 === 'ARG',
-                    style: { color: '#000000', weight: 3, fillOpacity: 0, interactive: false }
-                }).addTo(vectorArgentina);
-            });
+            .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: (f) => f.properties.ADM0_A3 === 'ARG' || f.properties.SOV_A3 === 'ARG', style: { color: '#000000', weight: 3, fillOpacity: 0, interactive: false } }).addTo(vectorArgentina));
 
-        // Países y Costas (FILTRO: Solo Sudamérica)
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_boundary_lines_land.geojson')
             .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#000000', weight: 2, opacity: 1, interactive: false } }).addTo(vectorPaisesCostas));
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_coastline.geojson')
             .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#000000', weight: 2, opacity: 1, interactive: false } }).addTo(vectorPaisesCostas));
 
-        // Provincias (FILTRO APLICADO: Toda Sudamérica)
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces_lines.geojson')
-            .then(res => res.json()).then(data => {
-                L.geoJSON(data, { 
-                    renderer: globalCanvas, 
-                    filter: isInSA, 
-                    style: { color: '#000000', weight: 1.5, dashArray: '4,4', opacity: 0.9, interactive: false } 
-                }).addTo(vectorProvincias);
-            });
+            .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#000000', weight: 1.5, dashArray: '4,4', opacity: 0.9, interactive: false } }).addTo(vectorProvincias));
 
-        // Ríos (FILTRO: Solo Sudamérica)
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson')
-            .then(res => res.json()).then(data => {
-                L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#0ea5e9', weight: 1.5, opacity: 1, interactive: false } }).addTo(vectorRios);
-            });
+            .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#0ea5e9', weight: 1.5, opacity: 1, interactive: false } }).addTo(vectorRios));
 
-        // Cuerpos de Agua (FILTRO: Solo Sudamérica)
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_lakes.geojson')
             .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#0ea5e9', weight: 1, fillColor: '#38bdf8', fillOpacity: 0.5, interactive: false } }).addTo(vectorCuerposAgua));
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_playas.geojson')
             .then(res => res.json()).then(data => L.geoJSON(data, { renderer: globalCanvas, filter: isInSA, style: { color: '#0ea5e9', weight: 1, dashArray: '2,4', fillColor: '#e0f2fe', fillOpacity: 0.6, interactive: false } }).addTo(vectorCuerposAgua));
 
-        // --- CIUDADES PRINCIPALES ---
         fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_populated_places_simple.geojson')
             .then(res => res.json()).then(data => {
                 L.geoJSON(data, {
                     renderer: globalCanvas,
-                    filter: (f) => f.properties.adm0_a3 === 'ARG', // Solo ciudades Argentinas
+                    filter: (f) => f.properties.adm0_a3 === 'ARG', 
                     pointToLayer: (feature, latlng) => {
                         const name = feature.properties.name;
                         const isMajor = feature.properties.pop_max > 50000;
-                        
-                        // Ajuste de tamaño para ser sutil
                         const fontSize = isMajor ? '11px' : '9px';
                         const fontWeight = isMajor ? '600' : 'normal';
                         const markerRadius = isMajor ? 4 : 2;
-
-                        const icon = L.divIcon({
-                            className: 'custom-city-label',
-                            html: `<div style="font-size: ${fontSize}; font-weight: ${fontWeight}; color: #000; text-shadow: 2px 2px 0 #fff, -2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 0 2px 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff; white-space: nowrap; transform: translate(-50%, -10px); cursor: default;">${name}</div>`
-                        });
-
+                        const icon = L.divIcon({ className: 'custom-city-label', html: `<div style="font-size: ${fontSize}; font-weight: ${fontWeight}; color: #000; text-shadow: 2px 2px 0 #fff, -2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 0 2px 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff; white-space: nowrap; transform: translate(-50%, -10px); cursor: default;">${name}</div>` });
                         const marker = L.marker(latlng, { icon: icon, interactive: false });
                         const circle = L.circleMarker(latlng, { radius: markerRadius, color: '#000', weight: 1, fillColor: isMajor ? '#fbbf24' : '#fff', fillOpacity: 1, interactive: false });
                         return L.layerGroup([circle, marker]);
@@ -366,64 +338,137 @@
                 }).addTo(vectorCiudades);
             });
         
-        // --- RUTAS Y CAMINOS ---
-        const rutasEsri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', { ...tileOptions, pane: 'overlayPane', bounds: saBounds });
+        const rutasEsri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', { ...overlayOptions, bounds: saBounds });
 
-        const graticuleLinesLayer = L.layerGroup(); 
+        // --- SISTEMA PRO DE CAPAS Y TRANSPARENCIAS ---
+        const proLayers = [
+            { category: "Mapas Base Completos", items: [
+                { id: "osm", name: "Topografía Base (OpenTopo)", layer: osmTopoLayer, active: true, opacity: 1 },
+                { id: "sat", name: "Satelital Puro (Google)", layer: googleSat, active: false, opacity: 1 },
+                { id: "hyb", name: "Satelital + Calles (Google Híbrido)", layer: googleHybrid, active: false, opacity: 1 },
+                { id: "ter", name: "Relieve y Ríos Base (Topo Google)", layer: googleTerrain, active: false, opacity: 1 },
+                { id: "hil", name: "Relieve Sombreado Gris (Técnico)", layer: hillshadeLayer, active: false, opacity: 0.7 }
+            ]},
+            { category: "Límites y Geometría (Vectores)", items: [
+                { id: "v_arg", name: "Límite Argentina Solo (Para Ubicación)", layer: vectorArgentina, active: false, opacity: 1 },
+                { id: "v_pais", name: "Lím. Países + Costas (Vector Negro)", layer: vectorPaisesCostas, active: true, opacity: 1 },
+                { id: "v_prov", name: "Lím. Provincias SA (Vector Negro Punteado)", layer: vectorProvincias, active: true, opacity: 1 },
+                { id: "v_rios", name: "Todos los Ríos SA (Vector Celeste)", layer: vectorRios, active: true, opacity: 1 },
+                { id: "v_lagos", name: "Lagos y Salares SA (Vector Celeste)", layer: vectorCuerposAgua, active: true, opacity: 1 },
+                { id: "v_ciu", name: "Ciudades Principales Arg (Vector Fijo)", layer: vectorCiudades, active: true, opacity: 1 },
+                { id: "v_rut", name: "Rutas Principales SA (Esri)", layer: rutasEsri, active: false, opacity: 1 },
+                { id: "v_grid", name: "Grilla Científica", layer: graticuleLinesLayer, active: true, opacity: 1 }
+            ]}
+        ];
 
-        // Activar predeterminadas
-        osmTopoLayer.addTo(map);
-        vectorPaisesCostas.addTo(map);
-        vectorProvincias.addTo(map);
-        vectorRios.addTo(map);
-        vectorCuerposAgua.addTo(map);
-        vectorCiudades.addTo(map);
-        graticuleLinesLayer.addTo(map); 
+        function setLayerOpacityUniversal(layer, val) {
+            if(layer.setOpacity) { 
+                layer.setOpacity(val); 
+            } else if(layer.eachLayer) {
+                layer.eachLayer(l => {
+                    if(l.setStyle) {
+                        if(l.options._baseOpacity === undefined) l.options._baseOpacity = l.options.opacity ?? 1;
+                        if(l.options._baseFillOpacity === undefined) l.options._baseFillOpacity = l.options.fillOpacity ?? 0;
+                        l.setStyle({ opacity: l.options._baseOpacity * val, fillOpacity: l.options._baseFillOpacity * val });
+                    }
+                    if(l.setOpacity) {
+                        if(l._baseOpacity === undefined) l._baseOpacity = l.options.opacity ?? 1;
+                        l.setOpacity(l._baseOpacity * val);
+                    }
+                });
+            }
+        }
 
-        L.control.layers(
-            { 
-                "Topografía Base (OpenTopo)": osmTopoLayer,
-                "Relieve y Ríos Base (Topo Google)": googleTerrain,
-                "Satelital Puro (Google)": googleSat,
-                "Satelital + Calles (Google Híbrido)": googleHybrid,
-                "Relieve Sombreado Gris (Técnico)": hillshadeLayer, 
-                "Fondo Plano de Color": solidColorLayer 
-            },
-            { 
-                "Límite Argentina Solo (Para Ubicación)": vectorArgentina,
-                "Lím. Países + Costas (Vector Negro)": vectorPaisesCostas,
-                "Lím. Provincias SA (Vector Negro Punteado)": vectorProvincias,
-                "Todos los Ríos SA (Vector Celeste)": vectorRios,
-                "Lagos y Salares SA (Vector Celeste)": vectorCuerposAgua,
-                "Ciudades Principales Arg (Vector Fijo)": vectorCiudades,
-                "Rutas Principales Sudamérica (Esri)": rutasEsri,
-                "Grilla Científica": graticuleLinesLayer 
-            }, 
-            { position: 'topright' }
-        ).addTo(map);
-        
+        function buildLayerManager() {
+            const container = document.getElementById('layer-manager-content');
+            container.innerHTML = '';
+            
+            proLayers.forEach(group => {
+                const groupTitle = document.createElement('div');
+                groupTitle.className = 'text-[10px] uppercase font-bold text-gray-500 mt-3 mb-1';
+                groupTitle.innerText = group.category;
+                container.appendChild(groupTitle);
+
+                group.items.forEach(item => {
+                    const div = document.createElement('div');
+                    div.className = 'layer-manager-item';
+                    
+                    const label = document.createElement('label');
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.checked = item.active;
+                    checkbox.onchange = (e) => {
+                        item.active = e.target.checked;
+                        if(item.active) map.addLayer(item.layer);
+                        else map.removeLayer(item.layer);
+                        markUnsaved();
+                    };
+                    label.appendChild(checkbox);
+                    label.appendChild(document.createTextNode(item.name));
+                    
+                    const range = document.createElement('input');
+                    range.type = 'range';
+                    range.min = 0; range.max = 100;
+                    range.value = item.opacity * 100;
+                    range.title = 'Transparencia de la capa';
+                    range.oninput = (e) => {
+                        item.opacity = e.target.value / 100;
+                        setLayerOpacityUniversal(item.layer, item.opacity);
+                        markUnsaved();
+                    };
+
+                    div.appendChild(label);
+                    div.appendChild(range);
+                    container.appendChild(div);
+
+                    // Inicializar estado en el mapa
+                    if(item.active) map.addLayer(item.layer);
+                    setLayerOpacityUniversal(item.layer, item.opacity);
+                });
+            });
+        }
+        buildLayerManager();
+
+        // Evitar que el mapa se mueva al usar el gestor de capas
+        L.DomEvent.disableClickPropagation(document.getElementById('layer-manager'));
+        L.DomEvent.disableScrollPropagation(document.getElementById('layer-manager'));
+
         L.control.zoom({ position: 'topright' }).addTo(map);
         L.control.scale({ imperial: false, position: 'bottomleft', maxWidth: 250 }).addTo(map);
 
-        // Control Fondo Plano y Sombreado Seguro
+        // --- ESTADO DE GUARDADO MANUAL ---
+        let hasUnsavedChanges = false;
+        function markUnsaved() {
+            hasUnsavedChanges = true;
+            document.getElementById('saveStatus').innerHTML = '<span class="text-amber-600">⚠️ Sin guardar</span>';
+        }
+
+        // --- CONTROLES DE FONDO Y TONO DE SOMBRA ---
         function updateBgColor() {
-            if (map.hasLayer(solidColorLayer)) {
-                document.getElementById('map').style.backgroundColor = document.getElementById('mapBgColor').value;
-            } else if (map.hasLayer(hillshadeLayer)) {
-                document.getElementById('map').style.backgroundColor = '#6b7280'; 
-            } else {
-                document.getElementById('map').style.backgroundColor = '#e5e5e5';
+            document.getElementById('map-section').style.backgroundColor = document.getElementById('mapBgColor').value;
+            markUnsaved();
+        }
+        
+        // Nuevo control independiente para Oscurecer/Aclarar (Brightness) la capa de relieve
+        function updateShadeDarkness() {
+            const val = document.getElementById('shadeDarkness').value;
+            // Mapeamos el valor (0 a 100) a un nivel de brillo (0.2 muy oscuro a 1.6 muy claro). 50 = 0.9.
+            const brightness = (val / 100) * 1.4 + 0.2; 
+            
+            const container = hillshadeLayer.getContainer();
+            if (container) {
+                container.style.setProperty('filter', `grayscale(1) brightness(${brightness}) contrast(1.5)`, 'important');
             }
             markUnsaved();
         }
-        map.on('baselayerchange', updateBgColor);
 
-        // Control en tiempo real de la opacidad del relieve (sombra)
-        function updateShadeOpacity() {
-            const val = document.getElementById('shadeOpacity').value / 100;
-            hillshadeLayer.setOpacity(val);
-        }
-
+        // Aplicar el filtro de sombra cuando la capa se prende desde el menú
+        map.on('layeradd', (e) => {
+            if (e.layer === hillshadeLayer) {
+                setTimeout(updateShadeDarkness, 50);
+            }
+        });
+        
         // Slider de Zoom
         const zoomSlider = document.getElementById('zoomSlider');
         zoomSlider.addEventListener('input', (e) => map.setZoom(e.target.value));
@@ -485,20 +530,21 @@
         // --- 3. ELEMENTOS ARRASTRABLES Y NORTE EDITABLE ---
         function makeDraggable(element) {
             let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
-            element.onmousedown = dragMouseDown;
+            const handle = element.querySelector('.drag-handle') || element;
+            handle.onmousedown = dragMouseDown;
             function dragMouseDown(e) {
                 if(e.target.getAttribute('contenteditable') === 'true' || ['INPUT','SELECT','BUTTON'].includes(e.target.tagName)) return;
                 e.preventDefault(); pos3 = e.clientX; pos4 = e.clientY;
                 document.onmouseup = closeDragElement; document.onmousemove = elementDrag;
-                element.style.zIndex = 1001;
             }
             function elementDrag(e) {
                 e.preventDefault(); pos1 = pos3 - e.clientX; pos2 = pos4 - e.clientY; pos3 = e.clientX; pos4 = e.clientY;
                 element.style.top = (element.offsetTop - pos2) + "px"; element.style.left = (element.offsetLeft - pos1) + "px";
             }
-            function closeDragElement() { document.onmouseup = null; document.onmousemove = null; element.style.zIndex = 1000; markUnsaved(); }
+            function closeDragElement() { document.onmouseup = null; document.onmousemove = null; markUnsaved(); }
         }
         makeDraggable(document.getElementById('norte'));
+        makeDraggable(document.getElementById('layer-manager'));
 
         const northOptions = [
             `<polygon points="50,0 100,100 50,85 0,100" fill="#111"/><text x="50" y="145" font-family="Arial" font-size="36" text-anchor="middle" font-weight="bold" fill="#111">N</text>`,
@@ -699,6 +745,8 @@
             const statusBox = document.getElementById('saveStatus');
             statusBox.innerHTML = '<span class="text-blue-600">🔄 Guardando...</span>';
             
+            const layerState = proLayers.map(group => group.items.map(item => ({ id: item.id, active: item.active, opacity: item.opacity }))).flat();
+
             const features = map.pm.getGeomanDrawLayers().map(layer => {
                 let geojson = layer.toGeoJSON(); geojson.properties.options = layer.options;
                 if(layer.pm && layer.pm._shape === 'Text') { geojson.properties.isText = true; geojson.properties.text = layer.options.text; }
@@ -712,7 +760,9 @@
                 nortePosTop: document.getElementById('norte').style.top,
                 nortePosLeft: document.getElementById('norte').style.left,
                 bgColor: document.getElementById('mapBgColor').value,
-                features: features
+                shadeDarkness: document.getElementById('shadeDarkness').value,
+                features: features,
+                layerState: layerState
             };
             localStorage.setItem('proyectoGeologicoMemoria', JSON.stringify(data));
             hasUnsavedChanges = false;
@@ -734,6 +784,22 @@
                 if(data.nortePosTop) document.getElementById('norte').style.top = data.nortePosTop;
                 if(data.nortePosLeft) document.getElementById('norte').style.left = data.nortePosLeft;
                 if(data.bgColor) { document.getElementById('mapBgColor').value = data.bgColor; updateBgColor(); }
+                if(data.shadeDarkness !== undefined) { document.getElementById('shadeDarkness').value = data.shadeDarkness; }
+
+                // Restaurar estado de capas
+                if(data.layerState) {
+                    data.layerState.forEach(savedItem => {
+                        proLayers.forEach(group => {
+                            group.items.forEach(item => {
+                                if(item.id === savedItem.id) {
+                                    item.active = savedItem.active;
+                                    item.opacity = savedItem.opacity;
+                                }
+                            });
+                        });
+                    });
+                    buildLayerManager(); // Reconstruir panel con los nuevos valores
+                }
 
                 map.pm.getGeomanDrawLayers().forEach(l => map.removeLayer(l)); undoStack.length = 0;
 
@@ -763,11 +829,12 @@
                 document.getElementById('saveStatus').innerHTML = '<span class="text-green-700">✔️ Guardado</span>';
             } catch (e) { console.warn("Hubo un error cargando el autoguardado.", e); }
         }
-        loadProject();
+        
+        setTimeout(loadProject, 500); 
 
         // --- 7. EXPORTACIÓN LIMPIA CON CALIDAD VARIABLE ---
         async function getCanvasElement() {
-            try { map.pm.disableDraw(); if (map.pm.globalEditModeEnabled()) map.pm.disableGlobalEditMode(); if (map.pm.globalDragModeEnabled()) map.pm.disableGlobalDragMode(); if (map.pm.globalRemovalModeEnabled()) map.pm.disableGlobalRemovalMode(); } catch (error) {}
+            try { map.pm.disableDraw(); if (map.pm.globalEditModeEnabled()) map.pm.globalEditModeDisable(); } catch (error) {}
             document.body.classList.add('exporting'); 
             
             const element = document.getElementById('export-target');
@@ -792,7 +859,7 @@
                 link.download = 'Mapa_Geologico.png'; 
                 link.href = canvas.toDataURL('image/png'); 
                 link.click(); 
-            } catch (error) { alert("Error generando imagen. Intenta con calidad Normal."); } 
+            } catch (error) { alert("Error generando imagen."); } 
         }
 
         async function exportToPDF() { 
@@ -804,7 +871,7 @@
                 const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [1050, realHeight] }); 
                 pdf.addImage(imgData, 'JPEG', 0, 0, 1050, realHeight); 
                 pdf.save('Mapa_Geologico.pdf'); 
-            } catch (error) { alert("Error generando PDF. Intenta con calidad Normal."); } 
+            } catch (error) { alert("Error generando PDF."); } 
         }
     </script>
 </body>
