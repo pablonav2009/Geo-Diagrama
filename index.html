@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plataforma de Cartografía Geológica Profesional</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Leaflet Geoman CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.css" />
+
+    <style>
+        html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; font-family: 'Inter', sans-serif; background-color: #6b7280; }
+        
+        #workspace { width: 100%; height: 100%; overflow: auto; padding: 5rem 2rem 3rem 2rem; }
+        
+        /* LIENZO DE EXPORTACIÓN (HOJA DINÁMICA) */
+        #export-target { 
+            width: 1050px; 
+            min-height: 770px; 
+            height: auto; 
+            margin: 0 auto; 
+            background: white; 
+            display: flex; flex-direction: column; padding: 30px; 
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7); position: relative;
+        }
+
+        /* SECCIÓN DEL MAPA FIJA */
+        #map-section {
+            height: 520px; 
+            flex-shrink: 0; 
+            position: relative; border: 2px solid #000;
+            margin-bottom: 30px; margin-top: 15px; margin-left: 15px; margin-right: 15px;
+            background: #fff;
+        }
+        
+        #map { width: 100%; height: 100%; z-index: 1; background: #e5e5e5; }
+        
+        /* FOOTER DINÁMICO */
+        #footer-section {
+            min-height: 120px; height: auto; flex-shrink: 0; border: 2px solid #000;
+            display: flex; background: #fff; margin-left: 15px; margin-right: 15px;
+        }
+
+        /* Edición de texto fluida */
+        .editable-text { outline: none; transition: background 0.2s; }
+        .editable-text:hover { background-color: rgba(0,0,0,0.02); }
+        .editable-text:focus { background-color: rgba(59, 130, 246, 0.05); }
+
+        /* Grilla */
+        .grid-margin-label { position: absolute; font-size: 11px; font-family: 'Courier New', Courier, monospace; font-weight: bold; color: #000; transform: translate(-50%, -50%); white-space: nowrap; z-index: 500; }
+        .grid-tick-x { position: absolute; width: 1px; height: 8px; background: black; transform: translateX(-50%); z-index: 500;}
+        .grid-tick-y { position: absolute; height: 1px; width: 8px; background: black; transform: translateY(-50%); z-index: 500;}
+
+        /* Elementos Arrastrables */
+        .draggable-panel { position: absolute; z-index: 1000; cursor: move; box-shadow: 0 10px 25px rgba(0,0,0,0.1); transition: box-shadow 0.2s; }
+        .draggable-panel:active { box-shadow: 0 15px 35px rgba(0,0,0,0.2); }
+
+        /* --- CLASE PARA FONDO DE TEXTO Y TRANSPARENCIA --- */
+        .leaflet-div-icon { background: transparent !important; border: none !important; }
+        
+        .leaflet-pm-textarea {
+            background-color: transparent !important;
+            border: 1px dashed transparent !important;
+            box-shadow: none !important;
+            font-weight: 600 !important;
+            white-space: nowrap !important;
+            line-height: 1.2 !important;
+        }
+        
+        .leaflet-pm-textarea textarea { background-color: transparent !important; resize: none !important; }
+        .leaflet-pm-textarea:focus, .leaflet-pm-textarea textarea:focus { border: 1px dashed #3b82f6 !important; }
+        
+        .leaflet-pm-textarea.has-bg {
+            background-color: rgba(255, 255, 255, 0.95) !important; border: 1px solid #000 !important;
+            border-radius: 4px !important; padding: 4px 6px !important; box-shadow: 0 2px 4px rgba(0,0,0,0.2) !important;
+        }
+
+        /* --- ICONO TRAZO LIBRE --- */
+        .control-icon-freehand { display: flex !important; align-items: center; justify-content: center; }
+        .control-icon-freehand::before { content: "✏️"; font-size: 14px; }
+
+        /* --- CAPAS PERSONALIZADAS --- */
+        .dark-hillshade { filter: grayscale(1) brightness(0.65) contrast(1.5); }
+
+        /* --- ESCALA LEAFLET --- */
+        .leaflet-bottom.leaflet-left { width: 100%; display: flex; justify-content: center; bottom: 15px; }
+        .leaflet-control-scale { margin-left: 0 !important; margin-bottom: 0 !important; transform: scale(0.75); transform-origin: bottom center; }
+        .leaflet-control-scale-line { border: 2px solid #000 !important; border-top: none !important; color: #000 !important; font-weight: bold !important; font-size: 14px !important; background: rgba(255,255,255,0.7) !important; padding: 2px 8px !important; box-shadow: 0 0 5px rgba(255,255,255,0.5); }
+
+        /* Controles No Exportables */
+        .no-export { display: flex; }
+        body.exporting .no-export { display: none !important; }
+        body.exporting .leaflet-control-zoom, body.exporting .leaflet-control-layers, body.exporting .leaflet-pm-toolbar { display: none !important; }
+        body.exporting .delete-btn, body.exporting .norte-toggle-btn { display: none !important; }
+        
+        .leaflet-container { cursor: crosshair; }
+        .fixed-toolbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3000; width: max-content; max-width: 98vw;}
+        .fixed-coords { position: fixed; bottom: 24px; left: 24px; z-index: 3000; }
+    </style>
+</head>
+<body>
+
+    <!-- BARRA DE HERRAMIENTAS -->
+    <div class="no-export fixed-toolbar flex flex-wrap gap-2 bg-white/95 backdrop-blur shadow-xl border border-gray-300 p-2 rounded-lg items-center text-sm justify-center">
+        
+        <div class="flex items-center min-w-[140px] justify-center px-2 border-r border-gray-300">
+            <span id="saveStatus" class="text-xs text-green-700 font-bold text-center">✔️ Guardado</span>
+        </div>
+
+        <!-- Opciones de Calidad de Exportación -->
+        <div class="flex items-center gap-1 bg-gray-100 px-2 py-0.5 rounded border border-gray-300" title="Resolución del plano exportado">
+            <span class="text-xs font-bold text-gray-700">Calidad:</span>
+            <select id="exportQuality" class="text-xs bg-white border border-gray-300 rounded p-0.5 cursor-pointer outline-none">
+                <option value="1">Normal (1x)</option>
+                <option value="2" selected>Alta (2x)</option>
+                <option value="4">Ultra (4x - 4K)</option>
+            </select>
+        </div>
+
+        <button onclick="exportToPDF()" class="bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded">📄 PDF</button>
+        <button onclick="exportToPNG()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-1 px-3 rounded">🖼️ PNG</button>
+        
+        <div class="h-6 w-px bg-gray-400 mx-0.5"></div>
+        <button onclick="undoLastAction()" class="bg-gray-700 hover:bg-gray-800 text-white font-bold py-1 px-2 rounded">↩️ Deshacer</button>
+        
+        <!-- Zoom Fino -->
+        <div class="flex items-center gap-1 bg-gray-100 px-2 py-0.5 rounded border border-gray-300">
+            <span>🔍</span><input type="range" id="zoomSlider" min="4" max="18" step="0.1" value="10" class="w-16 cursor-pointer">
+        </div>
+
+        <div class="h-6 w-px bg-gray-400 mx-0.5"></div>
+
+        <!-- Estilos de Dibujo -->
+        <input type="color" id="colorPicker" value="#ef4444" class="w-7 h-7 rounded cursor-pointer border-0 p-0" onchange="updateDrawStyle()">
+        <select id="lineStyle" class="border rounded p-1 text-xs bg-gray-50" onchange="updateDrawStyle()">
+            <option value="solid">Sólido</option><option value="dashed">Guiones</option><option value="dotted">Puntos</option>
+        </select>
+        
+        <div class="flex items-center gap-1">
+            <label class="font-semibold text-gray-700">Gr:</label>
+            <input type="number" id="lineWeight" value="2" min="1" max="10" class="border rounded p-1 text-xs w-10 text-center" onchange="updateDrawStyle()">
+        </div>
+        <div class="flex items-center gap-1">
+            <label class="font-semibold text-gray-700">Tam:</label>
+            <input type="number" id="elementSize" value="14" min="5" max="100" class="border rounded p-1 text-xs w-12 text-center" onchange="updateDrawStyle()">
+        </div>
+        <input type="range" id="fillOpacity" min="0" max="100" value="40" class="w-14" onchange="updateDrawStyle()">
+        
+        <button id="btnTextBg" onclick="toggleTextBg()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-1 px-2 rounded border border-gray-300 text-xs transition">🔤 Fondo: OFF</button>
+        
+        <div class="h-6 w-px bg-gray-400 mx-0.5"></div>
+        <!-- Color Fondo Plano -->
+        <div class="flex items-center gap-1">
+            <label class="font-semibold text-gray-700 text-xs">Fondo Mapa:</label>
+            <input type="color" id="mapBgColor" value="#ffffff" class="w-5 h-5 rounded cursor-pointer border-0 p-0" onchange="updateBgColor()">
+        </div>
+    </div>
+
+    <!-- ENTORNO DE TRABAJO -->
+    <div id="workspace">
+        <div id="export-target">
+            
+            <!-- Norte -->
+            <div id="norte" class="draggable-panel top-12 right-12 bg-white/80 backdrop-blur rounded-full p-2 shadow-lg border border-gray-300 w-14 h-14 flex items-center justify-center group" title="Arrastra el Norte">
+                <svg id="north-svg" width="25" height="35" viewBox="0 0 100 150">
+                    <g id="north-svg-content">
+                        <polygon points="50,0 100,100 50,85 0,100" fill="#111"/>
+                        <text x="50" y="145" font-family="Arial" font-size="36" text-anchor="middle" font-weight="bold" fill="#111">N</text>
+                    </g>
+                </svg>
+                <button onclick="toggleNorth()" class="no-export norte-toggle-btn absolute -bottom-2 -right-2 bg-blue-500 text-white rounded-full w-6 h-6 text-xs items-center justify-center hidden group-hover:flex z-50 shadow hover:bg-blue-600 transition" title="Cambiar diseño del Norte">🔄</button>
+            </div>
+
+            <!-- MAPA -->
+            <div id="map-section">
+                <div id="map"></div>
+                <div id="grid-margin-labels" class="absolute inset-0 pointer-events-none" style="overflow: visible;"></div>
+            </div>
+
+            <!-- CAJETÍN INFERIOR -->
+            <div id="footer-section">
+                
+                <!-- Datos del Mapa -->
+                <div class="w-[35%] border-r-2 border-black flex flex-col bg-white relative">
+                    <div class="no-export flex gap-1 p-1 bg-gray-100 border-b border-gray-300 items-center justify-center flex-wrap">
+                        <button onclick="document.execCommand('bold',false,null)" class="px-2 py-0.5 bg-white border rounded hover:bg-gray-200 font-bold text-xs">B</button>
+                        <button onclick="document.execCommand('italic',false,null)" class="px-2 py-0.5 bg-white border rounded hover:bg-gray-200 italic text-xs">I</button>
+                        <button onclick="document.execCommand('underline',false,null)" class="px-2 py-0.5 bg-white border rounded hover:bg-gray-200 underline text-xs">U</button>
+                        <input type="color" onchange="document.execCommand('foreColor',false,this.value)" class="w-6 h-6 p-0 border cursor-pointer mx-1" title="Color de Texto">
+                        <select onchange="document.execCommand('fontSize',false,this.value)" class="text-xs border rounded p-0.5 cursor-pointer">
+                            <option value="2">Pequeño</option><option value="3" selected>Normal</option><option value="5">Grande</option>
+                        </select>
+                    </div>
+                    <div id="cajetin-content" contenteditable="true" class="editable-text flex-1 p-3 outline-none cursor-text text-sm">
+                        <div style="text-align: center; font-size: 16px;"><b>MAPA GEOLÓGICO Y DE UBICACIÓN</b></div>
+                        <br>
+                        <div>Escribe aquí la información...</div>
+                    </div>
+                </div>
+
+                <!-- Leyenda / Referencias -->
+                <div class="w-[65%] p-3 relative flex flex-col">
+                    <div class="font-bold text-base uppercase tracking-wide border-b-2 border-gray-400 pb-1 mb-3 text-center w-full">REFERENCIAS</div>
+                    
+                    <ul id="legend-list" class="grid grid-cols-3 gap-x-2 gap-y-3 text-xs w-full pb-6">
+                        <!-- Vacio por defecto -->
+                    </ul>
+
+                    <!-- Herramienta Leyenda Avanzada -->
+                    <div class="no-export absolute bottom-2 right-2 flex items-center gap-1 bg-gray-200 px-2 py-1 rounded shadow-sm border border-gray-300">
+                        <select id="legendPreset" class="text-[10px] border border-gray-400 rounded bg-white p-0.5 w-48">
+                            <optgroup label="Litologías y Áreas">
+                                <option value="poly_solid">Polígono (Sólido)</option>
+                                <option value="poly_arenisca">Arenisca</option>
+                                <option value="poly_fangolita">Fangolita / Pelita</option>
+                                <option value="poly_conglomerado">Conglomerado</option>
+                                <option value="poly_caliza">Caliza / Carbonato</option>
+                                <option value="poly_basamento">Basamento (Ígneo/Met.)</option>
+                            </optgroup>
+                            <optgroup label="Trazas Estructurales">
+                                <option value="line_simple">Línea / Traza Simple</option>
+                                <option value="line_contacto">Contacto Geológico</option>
+                                <option value="line_falla_normal">Falla Normal</option>
+                                <option value="line_falla_inversa">Falla Inversa</option>
+                                <option value="line_falla_rumbo">Falla de Rumbo</option>
+                                <option value="line_anticlinal">Anticlinal</option>
+                                <option value="line_sinclinal">Sinclinal</option>
+                            </optgroup>
+                            <optgroup label="Simbología General">
+                                <option value="rect_zona">Recuadro (Zona de Estudio)</option>
+                                <option value="punto_muestra">Punto (Muestra / Pozo)</option>
+                            </optgroup>
+                        </select>
+                        <button onclick="addLegendItem()" class="text-xs bg-green-600 hover:bg-green-700 text-white font-bold px-2 py-0.5 rounded" title="Añadir Referencia">+</button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <div id="coordinates" class="no-export fixed-coords bg-white/90 px-3 py-1.5 rounded shadow text-xs font-mono text-gray-800 border border-gray-400 pointer-events-none">
+        Lat: -38.95160, Lng: -68.05910
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <script>
+        // --- 1. CONFIGURACIÓN DEL MAPA ---
+        const map = L.map('map', { zoomControl: false, preferCanvas: true, zoomSnap: 0.1, zoomDelta: 0.5, wheelPxPerZoomLevel: 120 }).setView([-38.9516, -68.0591], 5);
+        const tileOptions = { maxZoom: 19, crossOrigin: 'anonymous', transparent: true };
+
+        // --- MAPAS BASE ---
+        const googleSat = L.tileLayer('http://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { ...tileOptions, attribution: '© Google' });
+        const googleHybrid = L.tileLayer('http://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { ...tileOptions, attribution: '© Google' });
+        const googleTerrain = L.tileLayer('http://mt0.google.com/vt/lyrs=p&x={x}&y={y}&z={z}', { ...tileOptions, attribution: '© Google' });
+        const hillshadeLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { ...tileOptions, className: 'dark-hillshade', attribution: 'Tiles © Esri' });
+        const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { ...tileOptions, attribution: '© OpenStreetMap' });
+        const solidColorLayer = L.layerGroup(); 
+
+        // --- VECTORES GLOBALES Y ARGENTINA ---
+        const vectorArgentina = L.layerGroup(); 
+        const vectorPaisesCostas = L.layerGroup(); 
+        const vectorProvincias = L.layerGroup();
+        const vectorRiosPrincipales = L.layerGroup();
+        const vectorRiosIntermitentes = L.layerGroup();
+        const vectorCuerposAgua = L.layerGroup();
+
+        // Límites de Argentina Solo
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson')
+            .then(res => res.json()).then(data => {
+                L.geoJSON(data, {
+                    filter: (f) => f.properties.ADM0_A3 === 'ARG' || f.properties.SOV_A3 === 'ARG',
+                    style: { color: '#000000', weight: 3, fillOpacity: 0, interactive: false }
+                }).addTo(vectorArgentina);
+            });
+
+        // Límites de Países Terrestres y Costas
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_boundary_lines_land.geojson')
+            .then(res => res.json()).then(data => L.geoJSON(data, { style: { color: '#000000', weight: 2, opacity: 1, interactive: false } }).addTo(vectorPaisesCostas));
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_coastline.geojson')
+            .then(res => res.json()).then(data => L.geoJSON(data, { style: { color: '#000000', weight: 2, opacity: 1, interactive: false } }).addTo(vectorPaisesCostas));
+
+        // Provincias
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces_lines.geojson')
+            .then(res => res.json()).then(data => L.geoJSON(data, { style: { color: '#000000', weight: 1.2, dashArray: '4,4', opacity: 0.9, interactive: false } }).addTo(vectorProvincias));
+
+        // Ríos Permanentes e Intermitentes (Separados)
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson')
+            .then(res => res.json()).then(data => {
+                L.geoJSON(data, {
+                    onEachFeature: function(feature, layer) {
+                        const isIntermittent = feature.properties && feature.properties.featurecla && feature.properties.featurecla.toLowerCase().includes('intermittent');
+                        if (isIntermittent) {
+                            layer.setStyle({ color: '#0ea5e9', weight: 1.2, dashArray: '4, 4', opacity: 0.9, interactive: false });
+                            vectorRiosIntermitentes.addLayer(layer);
+                        } else {
+                            layer.setStyle({ color: '#0ea5e9', weight: 1.5, opacity: 1, interactive: false });
+                            vectorRiosPrincipales.addLayer(layer);
+                        }
+                    }
+                });
+            });
+
+        // Cuerpos de Agua
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_lakes.geojson')
+            .then(res => res.json()).then(data => L.geoJSON(data, { style: { color: '#0ea5e9', weight: 1, fillColor: '#38bdf8', fillOpacity: 0.5, interactive: false } }).addTo(vectorCuerposAgua));
+        fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_playas.geojson')
+            .then(res => res.json()).then(data => L.geoJSON(data, { style: { color: '#0ea5e9', weight: 1, dashArray: '2,4', fillColor: '#e0f2fe', fillOpacity: 0.6, interactive: false } }).addTo(vectorCuerposAgua));
+
+        // --- CIUDADES Y RUTAS (NUEVO MOTOR) ---
+        const etiquetasLimpias = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png', { ...tileOptions, pane: 'overlayPane', attribution: '© CartoDB' });
+        const rutasEsri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', { ...tileOptions, pane: 'overlayPane' });
+        
+        // --- PUEBLOS Y PARAJES DINÁMICOS (Overpass API) ---
+        // Descarga solo los pueblos de la zona visible, SIN límites políticos.
+        const vectorCiudadesDetalladas = L.layerGroup();
+        let overpassCitiesController = new AbortController();
+
+        async function loadDynamicCities() {
+            if(!map.hasLayer(vectorCiudadesDetalladas)) return;
+            const statusBox = document.getElementById('saveStatus');
+
+            statusBox.innerHTML = '<span class="text-blue-600">⏳ Bajando Pueblos...</span>';
+            const bounds = map.getBounds();
+            const bbox = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
+            
+            // Lógica inteligente: Pide menos datos si estás muy lejos para evitar que colapse
+            let placeFilter = "city|town|village|hamlet";
+            const zoom = map.getZoom();
+            if (zoom < 6) placeFilter = "city"; // Muy lejos: solo ciudades grandes
+            else if (zoom < 9) placeFilter = "city|town"; // Medio: ciudades y pueblos principales
+
+            const query = `[out:json][timeout:25];node["place"~"${placeFilter}"](${bbox});out body;`;
+            const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+
+            try {
+                overpassCitiesController.abort();
+                overpassCitiesController = new AbortController();
+                const res = await fetch(url, { signal: overpassCitiesController.signal });
+                const data = await res.json();
+                vectorCiudadesDetalladas.clearLayers();
+
+                data.elements.forEach(el => {
+                    if(el.tags && el.tags.name) {
+                        const isCity = el.tags.place === 'city' || el.tags.place === 'town';
+                        
+                        // TAMAÑOS AUMENTADOS
+                        const fontSize = isCity ? '14px' : '12px';
+                        const fontWeight = isCity ? '900' : 'bold';
+                        const markerRadius = isCity ? 5 : 3.5;
+                        
+                        const icon = L.divIcon({
+                            className: 'custom-city-label',
+                            html: `<div style="font-size: ${fontSize}; font-weight: ${fontWeight}; color: #000; text-shadow: 2px 2px 0 #fff, -2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 0 2px 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff; white-space: nowrap; transform: translate(-50%, -10px); cursor: default;">${el.tags.name}</div>`
+                        });
+
+                        L.marker([el.lat, el.lon], { icon: icon, interactive: false }).addTo(vectorCiudadesDetalladas);
+                        L.circleMarker([el.lat, el.lon], { radius: markerRadius, color: '#000', weight: 1.5, fillColor: isCity ? '#fbbf24' : '#fff', fillOpacity: 1, interactive: false }).addTo(vectorCiudadesDetalladas);
+                    }
+                });
+                statusBox.innerHTML = '<span class="text-green-700">✔️ Pueblos Cargados</span>';
+                setTimeout(() => statusBox.innerHTML = '✔️ Guardado', 3000);
+            } catch(e) {
+                if(e.name !== 'AbortError') statusBox.innerHTML = '<span class="text-red-600">❌ Error de Red</span>';
+            }
+        }
+        map.on('moveend', loadDynamicCities);
+        map.on('overlayadd', (e) => { if(e.name.includes("Pueblos y Ciudades")) loadDynamicCities(); });
+        
+        // --- HIDROGRAFÍA DETALLADA DINÁMICA (Overpass API) ---
+        // Descarga solo los arroyos de la zona que estás mirando para no colapsar la PC.
+        const vectorHidroDetallada = L.layerGroup();
+        let overpassController = new AbortController();
+
+        async function loadDynamicRivers() {
+            if(!map.hasLayer(vectorHidroDetallada)) return;
+            const statusBox = document.getElementById('saveStatus');
+            
+            if(map.getZoom() < 11) {
+                vectorHidroDetallada.clearLayers();
+                statusBox.innerHTML = '<span class="text-amber-600">⚠️ Haz Zoom p/ Arroyos</span>';
+                return; 
+            }
+
+            statusBox.innerHTML = '<span class="text-blue-600">⏳ Bajando Arroyos...</span>';
+            const bounds = map.getBounds();
+            const bbox = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
+            const query = `[out:json][timeout:25];(way["waterway"~"river|stream"](${bbox}););out geom;`;
+            const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+
+            try {
+                overpassController.abort();
+                overpassController = new AbortController();
+                const res = await fetch(url, { signal: overpassController.signal });
+                const data = await res.json();
+                vectorHidroDetallada.clearLayers();
+
+                data.elements.forEach(el => {
+                    if(el.type === 'way' && el.geometry) {
+                        const latlngs = el.geometry.map(pt => [pt.lat, pt.lon]);
+                        const isStream = el.tags && el.tags.waterway === 'stream';
+                        const style = isStream
+                            ? { color: '#38bdf8', weight: 1.2, dashArray: '4,4', opacity: 0.8, interactive: false }
+                            : { color: '#0ea5e9', weight: 2, opacity: 1, interactive: false };
+                        L.polyline(latlngs, style).addTo(vectorHidroDetallada);
+                    }
+                });
+                statusBox.innerHTML = '<span class="text-green-700">✔️ Arroyos Cargados</span>';
+                setTimeout(() => statusBox.innerHTML = '✔️ Guardado', 3000);
+            } catch(e) {
+                if(e.name !== 'AbortError') statusBox.innerHTML = '<span class="text-red-600">❌ Error de Red</span>';
+            }
+        }
+        map.on('moveend', loadDynamicRivers);
+        map.on('overlayadd', (e) => { if(e.name.includes("Hidro Detallada")) loadDynamicRivers(); });
+
+        const graticuleLinesLayer = L.layerGroup(); 
+
+        // Activar predeterminadas
+        googleSat.addTo(map);
+        vectorPaisesCostas.addTo(map);
+        vectorProvincias.addTo(map);
+        vectorRiosPrincipales.addTo(map);
+        vectorCuerposAgua.addTo(map);
+        rutasEsri.addTo(map);
+        etiquetasLimpias.addTo(map);
+        graticuleLinesLayer.addTo(map); 
+
+        L.control.layers(
+            { 
+                "Satelital Puro (Google)": googleSat,
+                "Satelital + Calles (Google Híbrido)": googleHybrid,
+                "Relieve y Ríos Base (Google Terrain)": googleTerrain,
+                "Relieve Sombreado Gris (Técnico)": hillshadeLayer, 
+                "Topografía Base (OSM)": osmLayer, 
+                "Fondo Plano de Color": solidColorLayer 
+            },
+            { 
+                "Límite Argentina Solo (Para Ubicación)": vectorArgentina,
+                "Lím. Países + Costas (Vector Negro)": vectorPaisesCostas,
+                "Lím. Provincias (Vector Negro Punteado)": vectorProvincias,
+                "Ríos Permanentes (Vector Celeste)": vectorRiosPrincipales,
+                "Ríos Intermitentes (Vector Celeste)": vectorRiosIntermitentes,
+                "Lagos y Salares (Vector Celeste)": vectorCuerposAgua,
+                "Hidro Detallada (Arroyos Locales > Zoom 11)": vectorHidroDetallada,
+                "Ciudades Globales (CartoDB)": etiquetasLimpias,
+                "Pueblos y Ciudades (Vector Dinámico)": vectorCiudadesDetalladas,
+                "Rutas y Caminos (Esri)": rutasEsri,
+                "Grilla Científica": graticuleLinesLayer 
+            }, 
+            { position: 'topright' }
+        ).addTo(map);
+        
+        L.control.zoom({ position: 'topright' }).addTo(map);
+        L.control.scale({ imperial: false, position: 'bottomleft', maxWidth: 250 }).addTo(map);
+
+        // Control Fondo Plano
+        function updateBgColor() {
+            if (map.hasLayer(solidColorLayer)) {
+                document.getElementById('map').style.backgroundColor = document.getElementById('mapBgColor').value;
+            } else {
+                document.getElementById('map').style.backgroundColor = '#e5e5e5';
+            }
+            autoSaveProject();
+        }
+        map.on('baselayerchange', updateBgColor);
+
+        // Slider de Zoom
+        const zoomSlider = document.getElementById('zoomSlider');
+        zoomSlider.addEventListener('input', (e) => map.setZoom(e.target.value));
+        map.on('zoom', () => zoomSlider.value = map.getZoom().toFixed(1));
+
+        // --- 2. MARCO CIENTÍFICO AJUSTADO A ZOOM ---
+        function updateGrid() {
+            graticuleLinesLayer.clearLayers();
+            const marginContainer = document.getElementById('grid-margin-labels');
+            marginContainer.innerHTML = ''; 
+            if(!map.hasLayer(graticuleLinesLayer)) return;
+
+            const bounds = map.getBounds();
+            const zoom = map.getZoom();
+            
+            let step = 5;
+            if(zoom > 13) step = 0.05;
+            else if(zoom > 10) step = 0.25;
+            else if(zoom > 7) step = 1;
+            else if(zoom > 5) step = 2;
+            else if(zoom > 4) step = 5;
+            else if(zoom > 2) step = 10;
+            else step = 20;
+
+            const west = Math.floor(bounds.getWest() / step) * step;
+            const east = Math.ceil(bounds.getEast() / step) * step;
+            const south = Math.floor(bounds.getSouth() / step) * step;
+            const north = Math.ceil(bounds.getNorth() / step) * step;
+
+            const isDarkMap = map.hasLayer(googleSat) || map.hasLayer(googleHybrid) || map.hasLayer(hillshadeLayer);
+            const currentLineStyle = isDarkMap ? 
+                { color: '#ffffff', weight: 1.5, dashArray: '4 6', opacity: 0.5, interactive: false } : 
+                { color: '#000000', weight: 1, dashArray: '2 8', opacity: 0.3, interactive: false };
+
+            for (let lng = west; lng <= east; lng += step) {
+                L.polyline([[bounds.getSouth() - 1, lng], [bounds.getNorth() + 1, lng]], currentLineStyle).addTo(graticuleLinesLayer);
+                let pos = map.latLngToContainerPoint([0, lng]);
+                if(pos.x >= 0 && pos.x <= map.getSize().x) {
+                    let textLng = Math.abs(lng).toFixed(2) + '°' + (lng < 0 ? 'W' : 'E');
+                    marginContainer.innerHTML += `<div class="grid-tick-x top-[-8px]" style="left: ${pos.x}px;"></div><div class="grid-margin-label" style="top: -22px; left: ${pos.x}px;">${textLng}</div>`;
+                    marginContainer.innerHTML += `<div class="grid-tick-x bottom-[-8px]" style="left: ${pos.x}px;"></div><div class="grid-margin-label" style="bottom: -22px; left: ${pos.x}px;">${textLng}</div>`;
+                }
+            }
+
+            for (let lat = south; lat <= north; lat += step) {
+                L.polyline([[lat, bounds.getWest() - 1], [lat, bounds.getEast() + 1]], currentLineStyle).addTo(graticuleLinesLayer);
+                let pos = map.latLngToContainerPoint([lat, 0]);
+                if(pos.y >= 0 && pos.y <= map.getSize().y) {
+                    let textLat = Math.abs(lat).toFixed(2) + '°' + (lat < 0 ? 'S' : 'N');
+                    marginContainer.innerHTML += `<div class="grid-tick-y left-[-8px]" style="top: ${pos.y}px;"></div><div class="grid-margin-label" style="left: -24px; top: ${pos.y}px; transform: translate(-50%, -50%) rotate(-90deg);">${textLat}</div>`;
+                    marginContainer.innerHTML += `<div class="grid-tick-y right-[-8px]" style="top: ${pos.y}px;"></div><div class="grid-margin-label" style="right: -24px; top: ${pos.y}px; transform: translate(50%, -50%) rotate(90deg);">${textLat}</div>`;
+                }
+            }
+        }
+        map.on('moveend zoomend resize', updateGrid);
+        map.on('overlayadd overlayremove baselayerchange', () => setTimeout(updateGrid, 50));
+        setTimeout(() => { map.invalidateSize(); updateGrid(); }, 200); 
+
+        // --- 3. ELEMENTOS ARRASTRABLES Y NORTE EDITABLE ---
+        function makeDraggable(element) {
+            let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
+            element.onmousedown = dragMouseDown;
+            function dragMouseDown(e) {
+                if(e.target.getAttribute('contenteditable') === 'true' || ['INPUT','SELECT','BUTTON'].includes(e.target.tagName)) return;
+                e.preventDefault(); pos3 = e.clientX; pos4 = e.clientY;
+                document.onmouseup = closeDragElement; document.onmousemove = elementDrag;
+                element.style.zIndex = 1001;
+            }
+            function elementDrag(e) {
+                e.preventDefault(); pos1 = pos3 - e.clientX; pos2 = pos4 - e.clientY; pos3 = e.clientX; pos4 = e.clientY;
+                element.style.top = (element.offsetTop - pos2) + "px"; element.style.left = (element.offsetLeft - pos1) + "px";
+            }
+            function closeDragElement() { document.onmouseup = null; document.onmousemove = null; element.style.zIndex = 1000; autoSaveProject(); }
+        }
+        makeDraggable(document.getElementById('norte'));
+
+        const northOptions = [
+            `<polygon points="50,0 100,100 50,85 0,100" fill="#111"/><text x="50" y="145" font-family="Arial" font-size="36" text-anchor="middle" font-weight="bold" fill="#111">N</text>`,
+            `<line x1="50" y1="10" x2="50" y2="120" stroke="#111" stroke-width="6"/><polygon points="50,0 70,30 30,30" fill="#111"/><text x="50" y="145" font-family="Arial" font-size="36" text-anchor="middle" font-weight="bold" fill="#111">N</text>`,
+            `<polygon points="50,0 65,50 50,100 35,50" fill="#111"/><polygon points="50,0 65,50 50,50" fill="#666"/><text x="50" y="140" font-family="Times New Roman" font-size="32" text-anchor="middle" font-weight="bold" fill="#111">N</text>`
+        ];
+        let currentNorthIndex = 0;
+        function toggleNorth() {
+            currentNorthIndex = (currentNorthIndex + 1) % 3;
+            document.getElementById('north-svg-content').innerHTML = northOptions[currentNorthIndex];
+            autoSaveProject();
+        }
+
+        // --- 4. HERRAMIENTAS DE DIBUJO Y TEXTO INDEPENDIENTE ---
+        map.pm.addControls({
+            position: 'topleft', drawMarker: false, drawCircleMarker: true, drawCircle: true,
+            drawPolyline: true, drawRectangle: true, drawPolygon: true, drawText: true,
+            editMode: true, dragMode: true, cutPolygon: true, removalMode: true, rotateMode: true 
+        });
+        map.pm.setLang('es');
+
+        map.pm.Toolbar.createCustomControl({ name: 'Freehand', block: 'draw', title: 'Trazo Libre', className: 'control-icon-freehand', toggle: false });
+        let isFreehandMode = false, isFreehandDrawing = false, freehandLayer = null;
+
+        map.on('pm:buttonclick', (e) => { if (e.btnName === 'Freehand') { isFreehandMode ? disableFreehandState() : enableFreehandState(); } else { disableFreehandState(); }});
+        map.on('pm:globaleditmodetoggled', (e) => { if(e.enabled) disableFreehandState(); });
+
+        function enableFreehandState() {
+            isFreehandMode = true; map.pm.disableDraw(); map.pm.disableGlobalEditMode(); map.pm.disableGlobalRemovalMode();
+            const btn = document.querySelector('.control-icon-freehand'); if(btn && btn.parentElement) btn.parentElement.classList.add('active');
+            map.dragging.disable(); map.on('mousedown', startFreehand);
+        }
+        function disableFreehandState() {
+            if(!isFreehandMode) return; isFreehandMode = false;
+            const btn = document.querySelector('.control-icon-freehand'); if(btn && btn.parentElement) btn.parentElement.classList.remove('active');
+            map.dragging.enable(); map.off('mousedown', startFreehand);
+        }
+        function startFreehand(e) {
+            isFreehandDrawing = true;
+            const color = document.getElementById('colorPicker').value, style = document.getElementById('lineStyle').value;
+            const weight = document.getElementById('lineWeight').value, opacity = document.getElementById('fillOpacity').value / 100;
+            let dashArray = style === 'dashed' ? '8, 8' : style === 'dotted' ? '2, 6' : '';
+            freehandLayer = L.polygon([e.latlng], {color: color, weight: parseInt(weight), dashArray: dashArray, fillColor: color, fillOpacity: opacity}).addTo(map);
+            map.on('mousemove', drawFreehand); map.on('mouseup', stopFreehand);
+        }
+        function drawFreehand(e) { if(isFreehandDrawing) freehandLayer.addLatLng(e.latlng); }
+        function stopFreehand(e) {
+            isFreehandDrawing = false; map.off('mousemove', drawFreehand); map.off('mouseup', stopFreehand);
+            if (freehandLayer) {
+                if (freehandLayer.getLatLngs()[0].length < 3) map.removeLayer(freehandLayer); 
+                else { undoStack.push({ action: 'create', layer: freehandLayer }); autoSaveProject(); }
+                freehandLayer = null;
+            }
+        }
+
+        let textBgEnabled = false;
+        function toggleTextBg() {
+            textBgEnabled = !textBgEnabled; const btn = document.getElementById('btnTextBg');
+            if(textBgEnabled) { btn.innerHTML = '🔤 Fondo: ON'; btn.classList.replace('bg-gray-100', 'bg-indigo-600'); btn.classList.replace('text-gray-700', 'text-white'); } 
+            else { btn.innerHTML = '🔤 Fondo: OFF'; btn.classList.replace('bg-indigo-600', 'bg-gray-100'); btn.classList.replace('text-white', 'text-gray-700'); }
+            updateDrawStyle();
+        }
+
+        function updateDrawStyle() {
+            const color = document.getElementById('colorPicker').value, style = document.getElementById('lineStyle').value;
+            const weight = document.getElementById('lineWeight').value, size = document.getElementById('elementSize').value;
+            const opacity = document.getElementById('fillOpacity').value / 100;
+            let dashArray = style === 'dashed' ? '8, 8' : style === 'dotted' ? '2, 6' : '';
+            
+            map.pm.setPathOptions({ color: color, weight: parseInt(weight), dashArray: dashArray, fillColor: color, fillOpacity: opacity, radius: parseInt(size) });
+            map.pm.setGlobalOptions({ textOptions: { className: textBgEnabled ? 'leaflet-pm-textarea has-bg' : 'leaflet-pm-textarea' }});
+        }
+        updateDrawStyle(); 
+
+        function applyTextStyles(layer) {
+            const el = layer.getElement();
+            if(el) {
+                const c = layer.options.customColor || '#000';
+                const s = (layer.options.customSize || 14) + 'px';
+                el.style.setProperty('color', c, 'important');
+                el.style.setProperty('font-size', s, 'important');
+                const txt = el.querySelector('textarea');
+                if (txt) {
+                    txt.style.setProperty('color', c, 'important');
+                    txt.style.setProperty('font-size', s, 'important');
+                }
+            }
+        }
+
+        const undoStack = []; let isUndoing = false;
+        map.on('pm:create', (e) => { 
+            if(!isUndoing) undoStack.push({ action: 'create', layer: e.layer }); 
+            if (e.shape === 'Text' || e.shape === 'Marker' || e.shape === 'CircleMarker') {
+                e.layer.options.customSize = document.getElementById('elementSize').value;
+                e.layer.options.customColor = document.getElementById('colorPicker').value;
+                if(e.shape === 'Text') applyTextStyles(e.layer);
+            }
+            if(!isUndoing) autoSaveProject();
+        });
+        map.on('pm:remove', (e) => { if(!isUndoing) { undoStack.push({ action: 'remove', layer: e.layer }); autoSaveProject(); }});
+        
+        window.undoLastAction = function() {
+            if (undoStack.length === 0) return; isUndoing = true; const last = undoStack.pop();
+            if (last.action === 'create') map.removeLayer(last.layer); else if (last.action === 'remove') last.layer.addTo(map);
+            isUndoing = false; autoSaveProject();
+        };
+
+        map.on('mousemove', function(e) { document.getElementById('coordinates').innerHTML = `Lat: ${e.latlng.lat.toFixed(5)}, Lng: ${e.latlng.lng.toFixed(5)}`; });
+
+        // --- 5. LEYENDA AVANZADA ---
+        function addLegendItem() {
+            const list = document.getElementById('legend-list');
+            const sel = document.getElementById('legendPreset');
+            const preset = sel.value;
+            const customName = sel.options[sel.selectedIndex].text;
+            
+            const color = document.getElementById('colorPicker').value;
+            const weight = document.getElementById('lineWeight').value;
+            const opacity = document.getElementById('fillOpacity').value / 100;
+            
+            let svgHtml = '';
+            
+            switch(preset) {
+                case 'poly_solid':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="${color}" fill-opacity="${opacity}" stroke="${color}" stroke-width="${weight}"/>`; break;
+                case 'poly_arenisca':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="${color}" fill-opacity="${opacity}" stroke="${color}" stroke-width="${weight}"/>
+                               <circle cx="5" cy="7" r="1.2" fill="#000"/><circle cx="15" cy="14" r="1.2" fill="#000"/><circle cx="25" cy="8" r="1.2" fill="#000"/><circle cx="8" cy="16" r="1.2" fill="#000"/><circle cx="22" cy="15" r="1.2" fill="#000"/>`; break;
+                case 'poly_caliza':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="${color}" fill-opacity="${opacity}" stroke="${color}" stroke-width="${weight}"/>
+                               <path d="M1,8 H29 M1,14 H29 M10,3 V8 M25,3 V8 M5,8 V14 M20,8 V14 M12,14 V17 M26,14 V17" stroke="#000" stroke-width="0.8" opacity="0.6" fill="none"/>`; break;
+                case 'poly_conglomerado':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="${color}" fill-opacity="${opacity}" stroke="${color}" stroke-width="${weight}"/>
+                               <circle cx="8" cy="11" r="3.5" fill="none" stroke="#000" stroke-width="1.2"/><circle cx="22" cy="9" r="2.5" fill="none" stroke="#000" stroke-width="1.2"/><circle cx="16" cy="15" r="2" fill="none" stroke="#000" stroke-width="1.2"/>`; break;
+                case 'poly_fangolita':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="${color}" fill-opacity="${opacity}" stroke="${color}" stroke-width="${weight}"/>
+                               <line x1="4" y1="7" x2="11" y2="7" stroke="#000" stroke-width="1"/><line x1="19" y1="7" x2="26" y2="7" stroke="#000" stroke-width="1"/><line x1="11" y1="15" x2="18" y2="15" stroke="#000" stroke-width="1"/>`; break;
+                case 'poly_basamento':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="${color}" fill-opacity="${opacity}" stroke="${color}" stroke-width="${weight}"/>
+                               <path d="M5,5 L11,11 M11,5 L5,11 M21,11 L27,17 M27,11 L21,17" stroke="#000" stroke-width="1.2"/>`; break;
+                case 'line_simple':
+                case 'line_contacto':
+                    svgHtml = `<line x1="0" y1="11" x2="30" y2="11" stroke="${color}" stroke-width="${weight}"/>`; break;
+                case 'line_falla_normal':
+                    svgHtml = `<line x1="0" y1="11" x2="30" y2="11" stroke="${color}" stroke-width="${weight}"/>
+                               <line x1="15" y1="11" x2="15" y2="18" stroke="${color}" stroke-width="${weight}"/>`; break;
+                case 'line_falla_inversa':
+                    svgHtml = `<line x1="0" y1="11" x2="30" y2="11" stroke="${color}" stroke-width="${weight}"/>
+                               <polygon points="10,11 15,4 20,11" fill="${color}"/>`; break;
+                case 'line_falla_rumbo':
+                    svgHtml = `<line x1="0" y1="11" x2="30" y2="11" stroke="${color}" stroke-width="${weight}"/>
+                               <line x1="10" y1="6" x2="15" y2="6" stroke="${color}" stroke-width="${weight}"/><line x1="15" y1="16" x2="20" y2="16" stroke="${color}" stroke-width="${weight}"/>`; break;
+                case 'line_anticlinal':
+                    svgHtml = `<line x1="0" y1="11" x2="30" y2="11" stroke="${color}" stroke-width="${weight}"/>
+                               <path d="M12,7 L15,4 L18,7 M12,15 L15,18 L18,15" fill="none" stroke="${color}" stroke-width="1.5"/>`; break;
+                case 'line_sinclinal':
+                    svgHtml = `<line x1="0" y1="11" x2="30" y2="11" stroke="${color}" stroke-width="${weight}"/>
+                               <path d="M12,5 L15,8 L18,5 M12,17 L15,14 L18,17" fill="none" stroke="${color}" stroke-width="1.5"/>`; break;
+                case 'rect_zona':
+                    svgHtml = `<rect x="1" y="3" width="28" height="14" fill="none" stroke="${color}" stroke-width="${weight}" stroke-dasharray="4,4"/>`; break;
+                case 'punto_muestra':
+                    svgHtml = `<circle cx="15" cy="11" r="${weight > 8 ? 8 : weight}" fill="${color}" stroke="#000" stroke-width="1"/>`; break;
+            }
+
+            const li = document.createElement('li');
+            li.className = 'flex items-start group relative pr-2';
+            
+            li.innerHTML = `<svg width="30" height="22" class="mr-2 mt-0.5 shrink-0">${svgHtml}</svg>
+                            <span contenteditable="true" class="editable-text flex-1 break-words">${customName}</span>
+                            <button onclick="this.closest('li').remove(); autoSaveProject();" class="delete-btn absolute top-0 right-0 text-red-500 font-bold hidden group-hover:block cursor-pointer">&times;</button>`;
+            
+            list.appendChild(li);
+            autoSaveProject();
+        }
+
+        // --- 6. SISTEMA DE AUTOGUARDADO ---
+        let saveTimeout;
+        function triggerSaveAnimation() {
+            const status = document.getElementById('saveStatus');
+            status.innerHTML = '🔄 Guardando...'; status.classList.replace('text-green-700', 'text-amber-600');
+            setTimeout(() => { status.innerHTML = '✔️ Guardado'; status.classList.replace('text-amber-600', 'text-green-700'); }, 800);
+        }
+
+        function autoSaveProject() {
+            clearTimeout(saveTimeout);
+            saveTimeout = setTimeout(() => {
+                const features = map.pm.getGeomanDrawLayers().map(layer => {
+                    let geojson = layer.toGeoJSON(); geojson.properties.options = layer.options;
+                    if(layer.pm && layer.pm._shape === 'Text') { geojson.properties.isText = true; geojson.properties.text = layer.options.text; }
+                    return geojson;
+                });
+                const data = {
+                    center: map.getCenter(), zoom: map.getZoom(),
+                    cajetinHtml: document.getElementById('cajetin-content').innerHTML,
+                    leyenda: document.getElementById('legend-list').innerHTML,
+                    norteIndex: currentNorthIndex,
+                    nortePosTop: document.getElementById('norte').style.top,
+                    nortePosLeft: document.getElementById('norte').style.left,
+                    bgColor: document.getElementById('mapBgColor').value,
+                    features: features
+                };
+                localStorage.setItem('proyectoGeologicoMemoria', JSON.stringify(data));
+                triggerSaveAnimation();
+            }, 1000); 
+        }
+
+        map.on('pm:create', autoSaveProject); map.on('pm:remove', autoSaveProject); map.on('pm:edit', autoSaveProject);
+        map.on('pm:dragend', autoSaveProject); map.on('pm:cut', autoSaveProject); map.on('moveend', autoSaveProject); map.on('zoomend', autoSaveProject);
+        document.addEventListener('focusout', function(e) { if(e.target.classList.contains('editable-text') || e.target.id === 'cajetin-content') autoSaveProject(); });
+        document.getElementById('cajetin-content').addEventListener('input', autoSaveProject);
+
+        function loadProject() {
+            const dataStr = localStorage.getItem('proyectoGeologicoMemoria');
+            if(!dataStr) return; 
+            try {
+                const data = JSON.parse(dataStr);
+                if(data.center && data.zoom) map.setView(data.center, data.zoom);
+                if(data.cajetinHtml) document.getElementById('cajetin-content').innerHTML = data.cajetinHtml;
+                if(data.leyenda) document.getElementById('legend-list').innerHTML = data.leyenda;
+                if(data.norteIndex !== undefined) { currentNorthIndex = data.norteIndex; document.getElementById('north-svg-content').innerHTML = northOptions[currentNorthIndex]; }
+                if(data.nortePosTop) document.getElementById('norte').style.top = data.nortePosTop;
+                if(data.nortePosLeft) document.getElementById('norte').style.left = data.nortePosLeft;
+                if(data.bgColor) { document.getElementById('mapBgColor').value = data.bgColor; updateBgColor(); }
+
+                map.pm.getGeomanDrawLayers().forEach(l => map.removeLayer(l)); undoStack.length = 0;
+
+                if(data.features) {
+                    L.geoJSON(data.features, {
+                        style: (f) => f.properties.options,
+                        pointToLayer: (f, latlng) => {
+                            if(f.properties.isText) {
+                                const opts = f.properties.options || {};
+                                opts.icon = L.divIcon({ className: opts.textOptions?.className || 'leaflet-pm-textarea', html: f.properties.text });
+                                const marker = L.marker(latlng, opts); marker.options.text = f.properties.text; return marker;
+                            }
+                            return L.circleMarker(latlng, f.properties.options);
+                        },
+                        onEachFeature: (f, layer) => {
+                            layer.options = { ...layer.options, ...f.properties.options };
+                            layer.addTo(map); 
+                            if (f.properties.isText) { setTimeout(() => applyTextStyles(layer), 50); }
+                        }
+                    });
+                }
+            } catch (e) { console.warn("Hubo un error cargando el autoguardado.", e); }
+        }
+        loadProject();
+
+        // --- 7. EXPORTACIÓN LIMPIA CON CALIDAD VARIABLE ---
+        async function getCanvasElement() {
+            try { map.pm.disableDraw(); if (map.pm.globalEditModeEnabled()) map.pm.disableGlobalEditMode(); if (map.pm.globalDragModeEnabled()) map.pm.disableGlobalDragMode(); if (map.pm.globalRemovalModeEnabled()) map.pm.disableGlobalRemovalMode(); } catch (error) {}
+            document.body.classList.add('exporting'); 
+            
+            const element = document.getElementById('export-target');
+            const scaleMultiplier = parseInt(document.getElementById('exportQuality').value) || 2;
+            
+            const canvas = await html2canvas(element, { 
+                scale: scaleMultiplier, 
+                useCORS: true, 
+                allowTaint: false, 
+                logging: false, 
+                backgroundColor: '#ffffff' 
+            });
+            
+            document.body.classList.remove('exporting'); 
+            return { canvas: canvas, realHeight: element.offsetHeight };
+        }
+
+        async function exportToPNG() { 
+            try { 
+                const { canvas } = await getCanvasElement(); 
+                const link = document.createElement('a'); 
+                link.download = 'Mapa_Geologico.png'; 
+                link.href = canvas.toDataURL('image/png'); 
+                link.click(); 
+            } catch (error) { alert("Error generando imagen. Intenta con calidad Normal."); } 
+        }
+
+        async function exportToPDF() { 
+            try { 
+                const { canvas, realHeight } = await getCanvasElement(); 
+                const imgData = canvas.toDataURL('image/jpeg', 1.0); 
+                const { jsPDF } = window.jspdf; 
+                
+                const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [1050, realHeight] }); 
+                pdf.addImage(imgData, 'JPEG', 0, 0, 1050, realHeight); 
+                pdf.save('Mapa_Geologico.pdf'); 
+            } catch (error) { alert("Error generando PDF. Intenta con calidad Normal."); } 
+        }
+    </script>
+</body>
+</html>
